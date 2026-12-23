@@ -88,3 +88,23 @@ jobs:
             --extensions=php \
             --ignore='*/plugin-update-checker/*' \
             .
+
+  wordpress-72:
+    name: WordPress 7.2 runtime smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+
+      - name: Activate and verify plugin on WordPress 7.2
+        run: |
+          npx --yes @wp-playground/cli@3.1.72 run-blueprint \
+            --blueprint="$PWD/tests/wordpress-72-blueprint.json" \
+            --mount="$PWD:/wordpress/wp-content/plugins/simple-login-history" \
+            --wp=7.2 \
+            --php=8.3

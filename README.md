@@ -2,9 +2,9 @@
 Contributors: Jason Cox
 Tags: login, history, audit, users
 Requires at least: 5.8
-Tested up to: 7.0
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.2.9
+Stable tag: 1.2.10
 License: GPL-2.0-or-later
 
 Tracks WordPress login attempts, successful sessions, logout times, last seen timestamps, browser, OS, IP address, and user agent.
@@ -32,9 +32,10 @@ It records:
 * Source filtering between WordPress and App logins
 * App token status: Active, Expired, or Invalidated
 
-The report is available in Users > Login History.
+The report is available in Login History in the WordPress admin menu.
+Click a column heading to sort the stored fields. Blank values appear last, and equal values keep a stable order across pages. Duration is calculated when the report is shown and is not sortable.
 
-Options are available in Users > Login History Settings:
+Options are available in Login History > Settings:
 
 * Enable or disable WordPress login tracking
 * Enable or disable AskBruno app login tracking
@@ -63,7 +64,15 @@ If the repository is private, add a GitHub token with read access to the reposit
 
 `define( 'SLH_UPDATE_GITHUB_TOKEN', 'your-github-token' );`
 
+`PLUGIN_UPDATE_GITHUB_TOKEN` is also accepted as a fallback when the plugin-specific token is not set.
+
 == Changelog ==
+
+= 1.2.10 =
+* Tested activation, login tracking, and report sorting on WordPress 7.2.
+* Made Last Seen and other stored report fields sortable, with blank values last and stable pagination.
+* Matched logout and Last Seen updates to both the user ID and session cookie.
+* Added shared GitHub updater token fallback and an Update URI.
 
 = 1.2.9 =
 * Updated the bundled Plugin Update Checker library from 5.6 to 5.7.
