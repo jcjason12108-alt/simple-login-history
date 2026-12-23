@@ -5,7 +5,7 @@ global $wp_version, $wpdb;
 if (version_compare($wp_version, '7.2', '<')) {
 	throw new RuntimeException('Expected WordPress 7.2 or newer; got ' . $wp_version);
 }
-if (get_option('simple_login_history_version') !== '1.2.10') {
+if (get_option('simple_login_history_version') !== '1.2.11') {
 	throw new RuntimeException('Plugin activation or database upgrade failed.');
 }
 
@@ -99,6 +99,54 @@ $plugin->record_logout(1);
 $logout_status = $wpdb->get_var($wpdb->prepare("SELECT status FROM {$table} WHERE id = %d", $ids[1]));
 if ($logout_status !== 'logged_out') {
 	throw new RuntimeException('Logout hook user ID did not close the matching session.');
+}
+
+$get_ip = new ReflectionMethod(Simple_Login_History::class, 'get_ip_address');
+$get_ip->setAccessible(true);
+$_SERVER['REMOTE_ADDR'] = '198.51.100.42';
+$_SERVER['HTTP_CF_CONNECTING_IP'] = '203.0.113.9';
+$_SERVER['HTTP_X_REAL_IP'] = '203.0.113.10';
+$_SERVER['HTTP_X_FORWARDED_FOR'] = '203.0.113.11';
+if ($get_ip->invoke($plugin) !== '198.51.100.42') {
+	throw new RuntimeException('Untrusted forwarding headers overrode the connecting IP.');
+}
+
+define('SLH_TRUSTED_PROXY_CIDRS', ['198.51.100.0/24', '2001:db8:1234::/48', 'bad-range', '0.0.0.0/0']);
+if ($get_ip->invoke($plugin) !== '203.0.113.9') {
+	throw new RuntimeException('Trusted proxy visitor IP was not read.');
+}
+$_SERVER['REMOTE_ADDR'] = '198.51.101.42';
+if ($get_ip->invoke($plugin) !== '198.51.101.42') {
+	throw new RuntimeException('Unlisted proxy address was trusted.');
+}
+$_SERVER['REMOTE_ADDR'] = '198.51.100.42';
+$_SERVER['HTTP_CF_CONNECTING_IP'] = '203.0.113.9, 203.0.113.10';
+if ($get_ip->invoke($plugin) !== '198.51.100.42') {
+	throw new RuntimeException('Multiple visitor IP values were trusted.');
+}
+$_SERVER['REMOTE_ADDR'] = '2001:db8:1234::42';
+$_SERVER['HTTP_CF_CONNECTING_IP'] = '2001:db8:feed::9';
+if ($get_ip->invoke($plugin) !== '2001:db8:feed::9') {
+	throw new RuntimeException('Trusted IPv6 proxy visitor IP was not read.');
+}
+
+$_SERVER['REMOTE_ADDR'] = '198.51.101.42';
+$_SERVER['HTTP_CF_CONNECTING_IP'] = '203.0.113.9';
+$plugin->record_failed_login($prefix . 'direct_ip');
+$direct_ip = $wpdb->get_var($wpdb->prepare("SELECT ip_address FROM {$table} WHERE username = %s ORDER BY id DESC LIMIT 1", $prefix . 'direct_ip'));
+if ($direct_ip !== '198.51.101.42') {
+	throw new RuntimeException('Failed login stored a spoofed direct-request IP.');
+}
+$_SERVER['REMOTE_ADDR'] = '198.51.100.42';
+$plugin->record_failed_login($prefix . 'trusted_ip');
+$trusted_ip = $wpdb->get_var($wpdb->prepare("SELECT ip_address FROM {$table} WHERE username = %s ORDER BY id DESC LIMIT 1", $prefix . 'trusted_ip'));
+if ($trusted_ip !== '203.0.113.9') {
+	throw new RuntimeException('Failed login did not store the configured proxy visitor IP.');
+}
+
+unset($_SERVER['REMOTE_ADDR']);
+if ($get_ip->invoke($plugin) !== '') {
+	throw new RuntimeException('Forwarded IP was used without a connecting address.');
 }
 
 echo 'WordPress ' . $wp_version . ' login history and sorting smoke test passed.' . PHP_EOL;

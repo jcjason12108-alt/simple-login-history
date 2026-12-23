@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Simple Login History
  * Description: Tracks WordPress login attempts, active sessions, logout times, browser, OS, IP address, and user agent in a local admin report.
- * Version: 1.2.10
+ * Version: 1.2.11
  * Author: Jason Cox
  * Plugin URI: https://github.com/jcjason12108-alt/simple-login-history
  * Requires at least: 5.8
@@ -43,7 +43,7 @@ if (file_exists(__DIR__ . '/plugin-update-checker/plugin-update-checker.php')) {
 }
 
 final class Simple_Login_History {
-	private const VERSION = '1.2.10';
+	private const VERSION = '1.2.11';
 	// Import schema version is independent of plugin releases to avoid reimporting on every update.
 	private const LL706_IMPORT_VERSION = '1.2.9';
 	private const TABLE_SUFFIX = 'simple_login_history';
@@ -1364,28 +1364,65 @@ final class Simple_Login_History {
 	}
 
 	private function get_ip_address(): string {
-		$headers = [
-			'HTTP_CF_CONNECTING_IP',
-			'HTTP_X_REAL_IP',
-			'HTTP_X_FORWARDED_FOR',
-			'REMOTE_ADDR',
-		];
+		$peer = isset($_SERVER['REMOTE_ADDR']) && is_string($_SERVER['REMOTE_ADDR']) ? trim($_SERVER['REMOTE_ADDR']) : '';
+		if (!filter_var($peer, FILTER_VALIDATE_IP)) {
+			return '';
+		}
 
-		foreach ($headers as $header) {
-			if (empty($_SERVER[$header])) {
+		$trusted_proxies = defined('SLH_TRUSTED_PROXY_CIDRS') ? SLH_TRUSTED_PROXY_CIDRS : [];
+		if (!is_array($trusted_proxies)) {
+			return $peer;
+		}
+
+		foreach ($trusted_proxies as $range) {
+			if (!is_string($range) || !$this->ip_in_cidr($peer, $range)) {
 				continue;
 			}
 
-			$value = sanitize_text_field(wp_unslash($_SERVER[$header]));
-			$parts = array_map('trim', explode(',', $value));
-			$ip = $parts[0] ?? '';
+			$visitor = isset($_SERVER['HTTP_CF_CONNECTING_IP']) && is_string($_SERVER['HTTP_CF_CONNECTING_IP'])
+				? trim($_SERVER['HTTP_CF_CONNECTING_IP'])
+				: '';
+			return filter_var($visitor, FILTER_VALIDATE_IP) ? $visitor : $peer;
+		}
 
-			if (filter_var($ip, FILTER_VALIDATE_IP)) {
-				return $ip;
+		return $peer;
+	}
+
+	private function ip_in_cidr(string $ip, string $range): bool {
+		$parts = explode('/', trim($range), 2);
+		if (!filter_var($parts[0], FILTER_VALIDATE_IP)) {
+			return false;
+		}
+		$network = inet_pton($parts[0]);
+		$address = inet_pton($ip);
+		if (false === $network || false === $address || strlen($network) !== strlen($address)) {
+			return false;
+		}
+
+		$bits = strlen($address) * 8;
+		$prefix = $bits;
+		if (isset($parts[1])) {
+			if (!ctype_digit($parts[1])) {
+				return false;
+			}
+			$prefix = (int) $parts[1];
+			if ($prefix < 1 || $prefix > $bits) {
+				return false;
 			}
 		}
 
-		return '';
+		$full_bytes = intdiv($prefix, 8);
+		if (substr($address, 0, $full_bytes) !== substr($network, 0, $full_bytes)) {
+			return false;
+		}
+
+		$remaining_bits = $prefix % 8;
+		if (0 === $remaining_bits) {
+			return true;
+		}
+
+		$mask = (0xff << (8 - $remaining_bits)) & 0xff;
+		return (ord($address[$full_bytes]) & $mask) === (ord($network[$full_bytes]) & $mask);
 	}
 
 	private function get_site_timezone(): string {

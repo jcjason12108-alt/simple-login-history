@@ -4,7 +4,7 @@ Tags: login, history, audit, users
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.2.10
+Stable tag: 1.2.11
 License: GPL-2.0-or-later
 
 Tracks WordPress login attempts, successful sessions, logout times, last seen timestamps, browser, OS, IP address, and user agent.
@@ -50,11 +50,17 @@ Options are available in Login History > Settings:
 
 1. Upload the `simple-login-history` folder to `wp-content/plugins/`.
 2. Activate Simple Login History in WordPress.
-3. Open Users > Login History.
+3. Open Login History in the WordPress admin menu.
 
 == Notes ==
 
 Country and timezone are intentionally left blank. Filling those fields accurately requires either a third-party GeoIP service or a local GeoIP database, which would add maintenance and privacy considerations.
+
+IP addresses are taken from the connecting address (`REMOTE_ADDR`) by default. If the site uses a reverse proxy, this may show the proxy address. Configure the web server to restore the visitor IP only from authenticated, trusted proxy connections, or explicitly opt in to `CF-Connecting-IP` for a trusted proxy range:
+
+`define( 'SLH_TRUSTED_PROXY_CIDRS', [ '203.0.113.10/32' ] );`
+
+Replace the example range with the actual connecting proxy address or CIDR range. Configure this only after the origin rejects direct public traffic or authenticates its Cloudflare connection. The plugin ignores `X-Real-IP` and `X-Forwarded-For`; invalid or missing `CF-Connecting-IP` values fall back to `REMOTE_ADDR`. See Cloudflare's [visitor IP header trust guidance](https://developers.cloudflare.com/fundamentals/reference/http-headers/#trust-visitor-ip-headers).
 
 == GitHub Updates ==
 
@@ -67,6 +73,9 @@ If the repository is private, add a GitHub token with read access to the reposit
 `PLUGIN_UPDATE_GITHUB_TOKEN` is also accepted as a fallback when the plugin-specific token is not set.
 
 == Changelog ==
+
+= 1.2.11 =
+* Use the connecting IP by default; accept `CF-Connecting-IP` only from explicitly configured trusted proxy ranges.
 
 = 1.2.10 =
 * Tested activation, login tracking, and report sorting on WordPress 7.2.
