@@ -2,14 +2,15 @@
 /**
  * Plugin Name: Simple Login History
  * Description: Tracks WordPress login attempts, active sessions, logout times, browser, OS, IP address, and user agent in a local admin report.
- * Version: 1.2.9
+ * Version: 1.2.11
  * Author: Jason Cox
  * Plugin URI: https://github.com/jcjason12108-alt/simple-login-history
  * Requires at least: 5.8
- * Tested up to: 7.0
+ * Tested up to: 7.2
  * Requires PHP: 7.4
  * License: GPL-2.0-or-later
  * Text Domain: simple-login-history
+ * Update URI: https://github.com/jcjason12108-alt/simple-login-history/
  */
 
 if (!defined('ABSPATH')) {
@@ -33,16 +34,20 @@ if (file_exists(__DIR__ . '/plugin-update-checker/plugin-update-checker.php')) {
 	);
 
 	$slh_github_token = defined('SLH_UPDATE_GITHUB_TOKEN') ? SLH_UPDATE_GITHUB_TOKEN : getenv('SLH_UPDATE_GITHUB_TOKEN');
+	if (empty($slh_github_token)) {
+		$slh_github_token = defined('PLUGIN_UPDATE_GITHUB_TOKEN') ? PLUGIN_UPDATE_GITHUB_TOKEN : getenv('PLUGIN_UPDATE_GITHUB_TOKEN');
+	}
 	if (!empty($slh_github_token)) {
 		$slh_update_checker->setAuthentication($slh_github_token);
 	}
 }
 
 final class Simple_Login_History {
-	private const VERSION = '1.2.9';
+	private const VERSION = '1.2.11';
+	// Import schema version is independent of plugin releases to avoid reimporting on every update.
+	private const LL706_IMPORT_VERSION = '1.2.9';
 	private const TABLE_SUFFIX = 'simple_login_history';
 	private const SESSION_COOKIE = 'slh_session';
-	private const LAST_SEEN_META = '_slh_last_seen_update';
 	private const ACTIVITY_META = '_slh_last_activity';
 	private const OPTION_NAME = 'simple_login_history_options';
 	private const LL706_IMPORT_OPTION = 'simple_login_history_ll706_imported_version';
@@ -144,7 +149,7 @@ final class Simple_Login_History {
 	}
 
 	public function maybe_import_ll706_app_logins_once(): void {
-		if (get_option(self::LL706_IMPORT_OPTION) === self::VERSION) {
+		if (get_option(self::LL706_IMPORT_OPTION) === self::LL706_IMPORT_VERSION) {
 			return;
 		}
 
@@ -153,7 +158,7 @@ final class Simple_Login_History {
 		}
 
 		$this->import_ll706_app_logins();
-		update_option(self::LL706_IMPORT_OPTION, self::VERSION, false);
+		update_option(self::LL706_IMPORT_OPTION, self::LL706_IMPORT_VERSION, false);
 	}
 
 	private static function default_options(): array {
@@ -500,9 +505,10 @@ final class Simple_Login_History {
 		return (bool) preg_match('#/wp-json/ll706/v1/login/?$#', $path);
 	}
 
-	public function record_logout(): void {
+	public function record_logout(int $user_id = 0): void {
 		global $wpdb;
 
+		$user_id = $user_id ?: get_current_user_id();
 		$session_token = $this->get_session_cookie();
 		if ('' === $session_token) {
 			return;
@@ -516,11 +522,12 @@ final class Simple_Login_History {
 				'status' => 'logged_out',
 			],
 			[
+				'user_id' => $user_id,
 				'session_token' => $session_token,
 				'status' => 'logged_in',
 			],
 			['%s', '%s', '%s'],
-			['%s', '%s']
+			['%d', '%s', '%s']
 		);
 
 		$this->clear_session_cookie();
@@ -567,12 +574,6 @@ final class Simple_Login_History {
 		}
 
 		$user_id = get_current_user_id();
-		$last_update = (int) get_user_meta($user_id, self::LAST_SEEN_META, true);
-
-		if ($last_update > time() - 60) {
-			return;
-		}
-
 		global $wpdb;
 
 		$session_token = $this->get_session_cookie();
@@ -580,18 +581,17 @@ final class Simple_Login_History {
 			return;
 		}
 
-		$wpdb->update(
-			self::table_name(),
-			['last_seen_at' => current_time('mysql')],
-			[
-				'session_token' => $session_token,
-				'status' => 'logged_in',
-			],
-			['%s'],
-			['%s', '%s']
+		$table = self::table_name();
+		$wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$table} SET last_seen_at = %s WHERE user_id = %d AND session_token = %s AND status = %s AND (last_seen_at IS NULL OR last_seen_at < %s)",
+				current_time('mysql'),
+				$user_id,
+				$session_token,
+				'logged_in',
+				wp_date('Y-m-d H:i:s', time() - 60, wp_timezone())
+			)
 		);
-
-		update_user_meta($user_id, self::LAST_SEEN_META, time());
 	}
 
 	public function cleanup_old_records(): void {
@@ -735,16 +735,16 @@ final class Simple_Login_History {
 								<?php $this->header_cell('source', __('Source', 'simple-login-history'), $order_by, $order); ?>
 								<?php $this->header_cell('user_id', __('User ID', 'simple-login-history'), $order_by, $order); ?>
 								<?php $this->header_cell('username', __('Username', 'simple-login-history'), $order_by, $order); ?>
-								<th><?php esc_html_e('Role', 'simple-login-history'); ?></th>
-								<th><?php esc_html_e('Old Role', 'simple-login-history'); ?></th>
-								<th><?php esc_html_e('Browser', 'simple-login-history'); ?></th>
-								<th><?php esc_html_e('Operating System', 'simple-login-history'); ?></th>
+								<?php $this->header_cell('role', __('Role', 'simple-login-history'), $order_by, $order); ?>
+								<?php $this->header_cell('old_role', __('Old Role', 'simple-login-history'), $order_by, $order); ?>
+								<?php $this->header_cell('browser', __('Browser', 'simple-login-history'), $order_by, $order); ?>
+								<?php $this->header_cell('operating_system', __('Operating System', 'simple-login-history'), $order_by, $order); ?>
 								<?php $this->header_cell('ip_address', __('IP Address', 'simple-login-history'), $order_by, $order); ?>
-								<th><?php esc_html_e('Timezone', 'simple-login-history'); ?></th>
-								<th><?php esc_html_e('Country', 'simple-login-history'); ?></th>
-								<th><?php esc_html_e('User Agent', 'simple-login-history'); ?></th>
+								<?php $this->header_cell('timezone', __('Timezone', 'simple-login-history'), $order_by, $order); ?>
+								<?php $this->header_cell('country', __('Country', 'simple-login-history'), $order_by, $order); ?>
+								<?php $this->header_cell('user_agent', __('User Agent', 'simple-login-history'), $order_by, $order); ?>
 								<th><?php esc_html_e('Duration', 'simple-login-history'); ?></th>
-								<th><?php esc_html_e('Last Seen', 'simple-login-history'); ?></th>
+								<?php $this->header_cell('last_seen_at', __('Last Seen', 'simple-login-history'), $order_by, $order); ?>
 								<?php $this->header_cell('login_at', __('Login', 'simple-login-history'), $order_by, $order); ?>
 								<?php $this->header_cell('logout_at', __('Logout', 'simple-login-history'), $order_by, $order); ?>
 								<?php $this->header_cell('status', __('Login Status', 'simple-login-history'), $order_by, $order); ?>
@@ -1050,13 +1050,20 @@ final class Simple_Login_History {
 	private function get_records(int $page, int $per_page, string $search, string $status, string $source, string $order_by, string $order): array {
 		global $wpdb;
 
+		$order_by = $this->sanitize_order_by($order_by);
+		$order = 'ASC' === strtoupper($order) ? 'ASC' : 'DESC';
 		$where = $this->where_sql($search, $status, $source);
 		$offset = ($page - 1) * $per_page;
 		$table = self::table_name();
+		$nulls_last = in_array($order_by, ['user_id', 'last_seen_at', 'logout_at'], true)
+			? "CASE WHEN {$order_by} IS NULL THEN 1 ELSE 0 END ASC, "
+			: (in_array($order_by, ['source', 'username', 'role', 'old_role', 'browser', 'operating_system', 'ip_address', 'timezone', 'country', 'user_agent', 'status'], true)
+				? "CASE WHEN {$order_by} = '' THEN 1 ELSE 0 END ASC, "
+				: '');
 
 		return $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT * FROM {$table} {$where['sql']} ORDER BY {$order_by} {$order} LIMIT %d OFFSET %d",
+				"SELECT * FROM {$table} {$where['sql']} ORDER BY {$nulls_last}{$order_by} {$order}, id DESC LIMIT %d OFFSET %d",
 				array_merge($where['values'], [$per_page, $offset])
 			)
 		);
@@ -1105,7 +1112,7 @@ final class Simple_Login_History {
 	}
 
 	private function sanitize_order_by($order_by): string {
-		$allowed = ['user_id', 'username', 'ip_address', 'login_at', 'logout_at', 'status', 'source'];
+		$allowed = ['source', 'user_id', 'username', 'role', 'old_role', 'browser', 'operating_system', 'ip_address', 'timezone', 'country', 'user_agent', 'last_seen_at', 'login_at', 'logout_at', 'status'];
 		$order_by = sanitize_key((string) $order_by);
 
 		return in_array($order_by, $allowed, true) ? $order_by : 'login_at';
@@ -1118,22 +1125,28 @@ final class Simple_Login_History {
 	}
 
 	private function header_cell(string $key, string $label, string $current_order_by, string $current_order): void {
-		$next_order = ('ASC' === $current_order) ? 'desc' : 'asc';
+		$is_current = $current_order_by === $key;
+		$next_order = $is_current
+			? ('ASC' === $current_order ? 'desc' : 'asc')
+			: (in_array($key, ['login_at', 'logout_at', 'last_seen_at'], true) ? 'desc' : 'asc');
 		$url = add_query_arg(
 			[
 				'orderby' => $key,
 				'order' => $next_order,
 				'paged' => 1,
-			]
+			],
+			remove_query_arg(['slh_delete', '_wpnonce'])
 		);
-		$class = $current_order_by === $key ? 'sorted ' . strtolower($current_order) : 'sortable desc';
+		$class = $is_current ? 'sorted ' . strtolower($current_order) : 'sortable ' . $next_order;
+		$aria_sort = $is_current ? ('ASC' === $current_order ? 'ascending' : 'descending') : 'none';
 
 		printf(
-			'<th scope="col" class="manage-column column-%1$s %2$s"><a href="%3$s"><span>%4$s</span><span class="sorting-indicators"><span class="sorting-indicator asc"></span><span class="sorting-indicator desc"></span></span></a></th>',
+			'<th scope="col" class="manage-column column-%1$s %2$s" aria-sort="%5$s"><a href="%3$s"><span>%4$s</span><span class="sorting-indicators"><span class="sorting-indicator asc"></span><span class="sorting-indicator desc"></span></span></a></th>',
 			esc_attr($key),
 			esc_attr($class),
 			esc_url($url),
-			esc_html($label)
+			esc_html($label),
+			esc_attr($aria_sort)
 		);
 	}
 
@@ -1151,7 +1164,7 @@ final class Simple_Login_History {
 		printf('<span class="displaying-num">%s</span>', esc_html(sprintf(_n('%s item', '%s items', $total, 'simple-login-history'), number_format_i18n($total))));
 		echo wp_kses_post(paginate_links(
 			[
-				'base' => add_query_arg(array_merge($base_args, ['paged' => '%#%'])),
+				'base' => add_query_arg(array_merge($base_args, ['paged' => '%#%']), remove_query_arg(['slh_delete', '_wpnonce'])),
 				'format' => '',
 				'prev_text' => '&lsaquo;',
 				'next_text' => '&rsaquo;',
@@ -1163,7 +1176,7 @@ final class Simple_Login_History {
 	}
 
 	private function status_filter_options(string $current, string $source): string {
-		$base = remove_query_arg(['status', 'paged']);
+		$base = remove_query_arg(['status', 'paged', 'slh_delete', '_wpnonce']);
 		$options = [
 			'' => __('All statuses', 'simple-login-history'),
 			'logged_in' => __('Logged In', 'simple-login-history'),
@@ -1196,7 +1209,7 @@ final class Simple_Login_History {
 	}
 
 	private function source_filter_options(string $current, string $status): string {
-		$base = remove_query_arg(['source', 'paged']);
+		$base = remove_query_arg(['source', 'paged', 'slh_delete', '_wpnonce']);
 		$options = [
 			'' => __('All sources', 'simple-login-history'),
 			'wordpress' => __('WordPress', 'simple-login-history'),
@@ -1351,28 +1364,65 @@ final class Simple_Login_History {
 	}
 
 	private function get_ip_address(): string {
-		$headers = [
-			'HTTP_CF_CONNECTING_IP',
-			'HTTP_X_REAL_IP',
-			'HTTP_X_FORWARDED_FOR',
-			'REMOTE_ADDR',
-		];
+		$peer = isset($_SERVER['REMOTE_ADDR']) && is_string($_SERVER['REMOTE_ADDR']) ? trim($_SERVER['REMOTE_ADDR']) : '';
+		if (!filter_var($peer, FILTER_VALIDATE_IP)) {
+			return '';
+		}
 
-		foreach ($headers as $header) {
-			if (empty($_SERVER[$header])) {
+		$trusted_proxies = defined('SLH_TRUSTED_PROXY_CIDRS') ? SLH_TRUSTED_PROXY_CIDRS : [];
+		if (!is_array($trusted_proxies)) {
+			return $peer;
+		}
+
+		foreach ($trusted_proxies as $range) {
+			if (!is_string($range) || !$this->ip_in_cidr($peer, $range)) {
 				continue;
 			}
 
-			$value = sanitize_text_field(wp_unslash($_SERVER[$header]));
-			$parts = array_map('trim', explode(',', $value));
-			$ip = $parts[0] ?? '';
+			$visitor = isset($_SERVER['HTTP_CF_CONNECTING_IP']) && is_string($_SERVER['HTTP_CF_CONNECTING_IP'])
+				? trim($_SERVER['HTTP_CF_CONNECTING_IP'])
+				: '';
+			return filter_var($visitor, FILTER_VALIDATE_IP) ? $visitor : $peer;
+		}
 
-			if (filter_var($ip, FILTER_VALIDATE_IP)) {
-				return $ip;
+		return $peer;
+	}
+
+	private function ip_in_cidr(string $ip, string $range): bool {
+		$parts = explode('/', trim($range), 2);
+		if (!filter_var($parts[0], FILTER_VALIDATE_IP)) {
+			return false;
+		}
+		$network = inet_pton($parts[0]);
+		$address = inet_pton($ip);
+		if (false === $network || false === $address || strlen($network) !== strlen($address)) {
+			return false;
+		}
+
+		$bits = strlen($address) * 8;
+		$prefix = $bits;
+		if (isset($parts[1])) {
+			if (!ctype_digit($parts[1])) {
+				return false;
+			}
+			$prefix = (int) $parts[1];
+			if ($prefix < 1 || $prefix > $bits) {
+				return false;
 			}
 		}
 
-		return '';
+		$full_bytes = intdiv($prefix, 8);
+		if (substr($address, 0, $full_bytes) !== substr($network, 0, $full_bytes)) {
+			return false;
+		}
+
+		$remaining_bits = $prefix % 8;
+		if (0 === $remaining_bits) {
+			return true;
+		}
+
+		$mask = (0xff << (8 - $remaining_bits)) & 0xff;
+		return (ord($address[$full_bytes]) & $mask) === (ord($network[$full_bytes]) & $mask);
 	}
 
 	private function get_site_timezone(): string {
